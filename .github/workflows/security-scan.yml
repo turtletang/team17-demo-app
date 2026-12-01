@@ -1,0 +1,56 @@
+name: Security scan
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-scan-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client-tests:
+    name: Scan client tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: node --test .github/scripts/security-scan.test.mjs
+
+  security-scan:
+    name: SAST security check
+    needs: client-tests
+    # This platform contains intentional vulnerabilities. Copy this workflow and
+    # .github/scripts/ to team17-demo-app to scan the demo application's code.
+    if: github.event.repository.name == 'team17-demo-app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Submit source, wait for scan, and enforce the result
+        env:
+          SCANNER_API_URL: ${{ secrets.SCANNER_API_URL }}
+          SCANNER_API_KEY: ${{ secrets.SCANNER_API_KEY }}
+          SCANNER_REPO_ID: ${{ github.repository }}
+          SCANNER_TRIGGER: ${{ github.event_name == 'pull_request' && 'pull_request' || 'push' }}
+          SCANNER_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SCANNER_TIMEOUT_MS: '180000'
+          SCANNER_REQUEST_TIMEOUT_MS: '10000'
+        run: node .github/scripts/security-scan.mjs
